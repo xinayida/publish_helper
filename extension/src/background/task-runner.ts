@@ -8,6 +8,7 @@ import type {
   TaskRecord,
 } from "@/types";
 import { detectPlatformAuth } from "./auth-detector";
+import { resolvePlatformTab } from "./platform-tab";
 
 const CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB chunks over Port
 
@@ -294,6 +295,7 @@ async function runPlatformStep(
   data: ExecuteFromDashboardPayload["data"],
   assets: ResolvedAsset[],
   activateTab: boolean,
+  options?: { reuseExistingTab?: boolean; preferredTabId?: number },
 ): Promise<void> {
   const update = (patch: Partial<PlatformTaskProgress>) => {
     task.results[platformId] = {
@@ -323,19 +325,35 @@ async function runPlatformStep(
     return;
   }
 
-  update({ status: "opening", message: `正在打开 ${platform.name} 发布页...` });
+  update({
+    status: "opening",
+    message: options?.reuseExistingTab
+      ? `正在检查 ${platform.name} 已打开的发布页...`
+      : `正在打开 ${platform.name} 发布页...`,
+  });
 
-  const tab = await chrome.tabs.create({ url: platform.uploadUrl, active: activateTab });
+  const { tab, reused, navigated } = await resolvePlatformTab(platform, {
+    activateTab,
+    reuseExistingTab: options?.reuseExistingTab,
+    preferredTabId: options?.preferredTabId,
+  });
   if (!tab.id) {
     update({ status: "failed", message: "无法创建平台发布标签页" });
     return;
   }
-  update({ tabId: tab.id });
+  update({
+    tabId: tab.id,
+    message: reused
+      ? navigated
+        ? `已复用 ${platform.name} 页面，正在跳转到发布页...`
+        : `检测到 ${platform.name} 发布页已打开，正在复用页面...`
+      : `正在打开 ${platform.name} 发布页...`,
+  });
 
   try {
     await waitForTabReady(tab.id, 90_000);
-    // 给 SPA 框架留出初始挂载时间
-    await new Promise((r) => setTimeout(r, 2500));
+    // 给 SPA 框架留出初始挂载时间；已就绪的复用页面仅做短暂停留
+    await new Promise((r) => setTimeout(r, navigated ? 2500 : 500));
 
     const outcome = await streamAssetsAndExecute(
       tab.id,
@@ -412,6 +430,7 @@ export async function retryPlatformInTask(
 ): Promise<TaskRecord> {
   const existingTask = tasks.get(requestId);
   const ctx = taskContexts.get(requestId);
+  const preferredTabId = existingTask?.results[platformId]?.tabId;
 
   const effectiveMode = fallback?.mode || existingTask?.mode || ctx?.mode || "fill";
   const effectiveData: ExecuteFromDashboardPayload["data"] = fallback?.data ||
@@ -458,13 +477,17 @@ export async function retryPlatformInTask(
     platformId,
     status: "pending",
     message: "准备重新发布...",
+    ...(preferredTabId !== undefined ? { tabId: preferredTabId } : {}),
     updatedAt: now,
   };
   tasks.set(requestId, task);
   taskContexts.set(requestId, { mode: effectiveMode, data: effectiveData, assets: effectiveAssets });
   emitTask(task);
 
-  await runPlatformStep(task, platformId, effectiveData, effectiveAssets, true);
+  await runPlatformStep(task, platformId, effectiveData, effectiveAssets, true, {
+    reuseExistingTab: true,
+    preferredTabId,
+  });
 
   task.status = finalizeTaskStatus(task);
   task.updatedAt = Date.now();

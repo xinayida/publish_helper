@@ -165,18 +165,24 @@ export function setNativeInputValue(
 }
 
 export function setContentEditableText(el: HTMLElement, text: string): void {
+  const doc = el.ownerDocument || document;
+  const win = doc.defaultView || window;
   el.focus();
-  const sel = window.getSelection();
+  const sel = win.getSelection();
   if (sel) {
-    const range = document.createRange();
+    const range = doc.createRange();
     range.selectNodeContents(el);
     sel.removeAllRanges();
     sel.addRange(range);
   }
+  let inserted = false;
   try {
-    document.execCommand("insertText", false, text);
+    inserted = doc.execCommand("insertText", false, text);
   } catch {
-    el.textContent = text;
+    inserted = false;
+  }
+  if (!inserted || (text && !el.textContent?.trim())) {
+    el.innerText = text;
   }
   el.dispatchEvent(new InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
   el.dispatchEvent(new Event("change", { bubbles: true }));

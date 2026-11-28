@@ -25,7 +25,7 @@ export type PlatformResultStatus =
 export interface PlatformExtraField {
   key: string;
   label: string;
-  type: "text" | "boolean" | "select" | "date";
+  type: "text" | "textarea" | "boolean" | "select" | "date";
   placeholder?: string;
   options?: string[];
   defaultValue?: string | boolean;

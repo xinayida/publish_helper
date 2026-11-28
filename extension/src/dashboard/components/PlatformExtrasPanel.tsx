@@ -101,6 +101,24 @@ export function PlatformExtrasPanel({
                   );
                 }
 
+                if (field.type === "textarea") {
+                  return (
+                    <div key={field.key} className="space-y-1">
+                      <label htmlFor={inputId} className="block text-xs font-medium text-slate-700">
+                        {field.label}
+                      </label>
+                      <textarea
+                        id={inputId}
+                        rows={3}
+                        value={typeof rawVal === "string" ? rawVal : ""}
+                        placeholder={field.placeholder}
+                        onChange={(e) => onChangeExtra(pid, field.key, e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400"
+                      />
+                    </div>
+                  );
+                }
+
                 return (
                   <div key={field.key} className="space-y-1">
                     <label htmlFor={inputId} className="block text-xs font-medium text-slate-700">
