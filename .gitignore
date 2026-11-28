@@ -1,0 +1,6 @@
+node_modules/
+extension/dist/
+.DS_Store
+*.log
+*.tgz
+promo_video/

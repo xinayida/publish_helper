@@ -1,0 +1,13 @@
+{
+  "name": "publish-helper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "多平台短视频一键发布助手（Chrome MV3 扩展 + 轻量本地 CLI 桥接）",
+  "scripts": {
+    "build:ext": "npm --prefix extension run build",
+    "dev:ext": "npm --prefix extension run dev",
+    "typecheck:ext": "npm --prefix extension run typecheck",
+    "test:cli": "node --test cli/test/*.test.js",
+    "test": "npm run test:cli && npm run typecheck:ext && npm run build:ext"
+  }
+}

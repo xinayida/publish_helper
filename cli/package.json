@@ -1,0 +1,32 @@
+{
+  "name": "@publish-helper/cli",
+  "version": "0.1.0",
+  "description": "Publish Helper Chrome 扩展的轻量本地 CLI 与 Native Messaging 桥",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "publish-helper": "./bin/publish-helper.js",
+    "publish-helper-host": "./bin/publish-helper-host.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./asset-server": "./src/asset-server.js",
+    "./bridge": "./src/bridge-client.js",
+    "./framing": "./src/framing.js",
+    "./host-install": "./src/host-install.js",
+    "./protocol": "./src/shared/protocol.js",
+    "./platforms": "./src/shared/platforms.js",
+    "./validate": "./src/shared/validate.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "license": "MIT"
+}

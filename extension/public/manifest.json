@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Publish Helper - 短视频一键发",
+  "version": "0.1.0",
+  "description": "免登录、无组合预设的多平台短视频一键发布工作台，支持自动检测各平台登录态与轻量 CLI 桥接。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "打开 Publish Helper 工作台",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": [
+    "tabs",
+    "cookies",
+    "storage",
+    "alarms",
+    "scripting",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://*.douyin.com/*",
+    "https://*.xiaohongshu.com/*",
+    "https://channels.weixin.qq.com/*",
+    "https://*.weixin.qq.com/*",
+    "https://*.kuaishou.com/*",
+    "https://*.bilibili.com/*",
+    "https://*.tiktok.com/*",
+    "https://*.youtube.com/*",
+    "https://accounts.google.com/*"
+  ]
+}
