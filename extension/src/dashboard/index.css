@@ -11,6 +11,16 @@
   }
 }
 
+/* 原生 <dialog> 模态：滚动到边界时不链动到遮罩背后的页面 */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 .visually-hidden:where(:not(:focus-within, :active)) {
   position: absolute !important;
   clip-path: inset(50%) !important;

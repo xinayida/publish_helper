@@ -63,6 +63,14 @@ export function validateShortVideoTask(input, { now = Date.now(), requireAssets 
     throw new ValidationError("mode 必须是 fill 或 publish", { field: "mode", allowed: TASK_MODES });
   }
 
+  let sequential;
+  if (input.sequential !== undefined) {
+    if (typeof input.sequential !== "boolean") {
+      throw new ValidationError("sequential 必须是布尔值", { field: "sequential" });
+    }
+    sequential = input.sequential;
+  }
+
   if (!Array.isArray(input.platforms) || input.platforms.length === 0) {
     throw new ValidationError("请至少选择一个目标发布平台", { field: "platforms" });
   }
@@ -203,6 +211,7 @@ export function validateShortVideoTask(input, { now = Date.now(), requireAssets 
   return {
     requestId: input.requestId,
     mode,
+    ...(sequential !== undefined && { sequential }),
     platforms,
     data: {
       title: title.trim(),

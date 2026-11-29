@@ -132,6 +132,7 @@ export async function prepareTaskInput(rawInput, { modeOverride } = {}) {
   return {
     requestId,
     mode: normalized.mode,
+    ...(normalized.sequential === undefined ? {} : { sequential: normalized.sequential }),
     platforms: normalized.platforms,
     data: normalized.data,
     assets,

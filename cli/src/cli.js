@@ -107,6 +107,7 @@ async function executeTask(prepared, { mode, env = process.env } = {}) {
         requestId: prepared.requestId,
         mode,
         platforms: prepared.platforms,
+        sequential: prepared.sequential,
         data: prepared.data,
         assets: assetServer.transportAssets,
       },

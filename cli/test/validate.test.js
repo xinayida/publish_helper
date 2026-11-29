@@ -21,6 +21,19 @@ test("validateShortVideoTask accepts valid multi-platform payload", () => {
   assert.equal(res.platforms.length, 6);
 });
 
+test("validateShortVideoTask keeps optional boolean sequential and rejects other types", () => {
+  const base = { platforms: ["douyin"], data: { title: "顺序执行测试" } };
+  assert.equal(
+    validateShortVideoTask({ ...base, sequential: false }, { requireAssets: false }).sequential,
+    false,
+  );
+  assert.ok(!("sequential" in validateShortVideoTask(base, { requireAssets: false })));
+  assert.throws(
+    () => validateShortVideoTask({ ...base, sequential: "yes" }, { requireAssets: false }),
+    /sequential 必须是布尔值/,
+  );
+});
+
 test("validateShortVideoTask rejects shipinhao title punctuation or overflow", () => {
   assert.throws(
     () =>

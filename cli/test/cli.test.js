@@ -14,6 +14,7 @@ test("CLI prepare and fill --dry-run inspect video asset and validate rules", as
     taskPath,
     JSON.stringify({
       platforms: ["douyin", "shipinhao"],
+      sequential: false,
       data: {
         title: "测试短视频标题",
         description: "视频简介",
@@ -33,6 +34,7 @@ test("CLI prepare and fill --dry-run inspect video asset and validate rules", as
     const dryFill = await runCli(["fill", "--dry-run", "--input", taskPath]);
     assert.equal(dryFill.result.dryRun, true);
     assert.equal(dryFill.result.mode, "fill");
+    assert.equal(dryFill.result.sequential, false);
 
     await assert.rejects(() => runCli(["publish", "--input", taskPath]), /publish 必须显式传 --yes/);
   } finally {

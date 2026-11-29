@@ -1,4 +1,5 @@
-import { RefreshCw, Terminal, CheckCircle2, AlertCircle, Bot } from "lucide-react";
+import { RefreshCw, Terminal, CheckCircle2, AlertCircle, Bot, History } from "lucide-react";
+import { invokerCommand, openDialogFallback } from "../invoker-command";
 import type { BridgeConnectionState } from "@/types";
 
 interface HeaderBarProps {
@@ -10,6 +11,8 @@ interface HeaderBarProps {
   onRefreshAll: () => void;
   onReconnectBridge: () => void;
   onOpenAiAgent: () => void;
+  /** 发布历史弹窗的 id：按钮通过 commandfor 原生打开它 */
+  historyDialogId: string;
 }
 
 export function HeaderBar({
@@ -21,6 +24,7 @@ export function HeaderBar({
   onRefreshAll,
   onReconnectBridge,
   onOpenAiAgent,
+  historyDialogId,
 }: HeaderBarProps) {
   return (
     <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
@@ -73,6 +77,16 @@ export function HeaderBar({
           >
             <Bot className="h-4 w-4" aria-hidden="true" />
             <span>让 AI 操作</span>
+          </button>
+
+          <button
+            type="button"
+            {...invokerCommand("show-modal", historyDialogId)}
+            onClick={() => openDialogFallback(historyDialogId)}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            <History className="h-4 w-4" aria-hidden="true" />
+            <span>历史记录</span>
           </button>
 
           <button

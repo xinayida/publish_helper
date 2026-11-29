@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { PLATFORMS } from "@shared/platforms";
 import { validateShortVideoTask } from "@shared/validate";
-import type { PlatformId, TaskMode } from "@shared/types";
+import type { AssetRole, PlatformId, TaskMode } from "@shared/types";
+import type { PublishHistoryRecord } from "@shared/types";
 import { deleteAssetFile, loadAssetBlob, saveAssetFile } from "@/shared/asset-db";
 import {
   readDashboardPrefill,
@@ -22,12 +23,71 @@ import { VideoForm, type SelectedMediaState } from "./components/VideoForm";
 import { PlatformExtrasPanel } from "./components/PlatformExtrasPanel";
 import { TaskExecutionBar } from "./components/TaskExecutionBar";
 import { AiAgentModal } from "./components/AiAgentModal";
+import { PublishHistoryModal } from "./components/PublishHistoryModal";
+import { usePublishHistory } from "./usePublishHistory";
+
+/** 表单素材槽位对应的缓存 ID 与本地路径（路径仅 CLI 任务可获取） */
+interface SelectedAssetMeta {
+  assetId: string;
+  path?: string;
+}
+type SelectedAssetMap = Partial<Record<AssetRole, SelectedAssetMeta>>;
+
+type MediaFileKey = "videoFile" | "coverFile" | "horizontalCoverFile";
+type MediaPreviewUrlKey = "videoPreviewUrl" | "coverPreviewUrl" | "horizontalCoverPreviewUrl";
+
+const ASSET_ROLES: readonly AssetRole[] = ["video", "cover", "horizontalCover"];
+const MEDIA_SLOT: Record<AssetRole, { file: MediaFileKey; previewUrl: MediaPreviewUrlKey }> = {
+  video: { file: "videoFile", previewUrl: "videoPreviewUrl" },
+  cover: { file: "coverFile", previewUrl: "coverPreviewUrl" },
+  horizontalCover: { file: "horizontalCoverFile", previewUrl: "horizontalCoverPreviewUrl" },
+};
+const DEFAULT_ASSET_TYPE: Record<AssetRole, string> = {
+  video: "video/mp4",
+  cover: "image/jpeg",
+  horizontalCover: "image/jpeg",
+};
 
 function createInitialAuthMap(): Record<PlatformId, PlatformAuthStatus> {
   const now = Date.now();
   return Object.fromEntries(
     PLATFORMS.map((p) => [p.id, { platformId: p.id, state: "checking", checkedAt: now }]),
   ) as Record<PlatformId, PlatformAuthStatus>;
+}
+
+/** 把素材缓存还原成可预览、可提交的 File（不复制文件，仅引用缓存） */
+function fileFromStoredAsset(
+  stored: { blob: Blob; name: string; type: string },
+  ref: { name: string; type: string },
+): File {
+  return new File([stored.blob], stored.name || ref.name, {
+    type: stored.type || ref.type || "application/octet-stream",
+  });
+}
+
+/** 收集表单当前素材的引用；提交任务与重新发布共用同一结构 */
+function collectAssetRefs(media: SelectedMediaState, selected: SelectedAssetMap): DashboardAssetRef[] {
+  return ASSET_ROLES.flatMap((role) => {
+    const meta = selected[role];
+    const file = media[MEDIA_SLOT[role].file];
+    if (!meta || !file) return [];
+    return [
+      {
+        role,
+        assetId: meta.assetId,
+        name: file.name,
+        type: file.type || DEFAULT_ASSET_TYPE[role],
+        size: file.size,
+        ...(meta.path ? { path: meta.path } : {}),
+      },
+    ];
+  });
+}
+
+function omitAsset(map: SelectedAssetMap, role: AssetRole): SelectedAssetMap {
+  const next = { ...map };
+  delete next[role];
+  return next;
 }
 
 export function App() {
@@ -44,11 +104,9 @@ export function App() {
     horizontalCoverFile: null,
     horizontalCoverPreviewUrl: "",
   });
-  const [assetIds, setAssetIds] = useState<{
-    video?: string;
-    cover?: string;
-    horizontalCover?: string;
-  }>({});
+  const [assetMeta, setAssetMeta] = useState<SelectedAssetMap>({});
+  /** 已被任务（进而被发布历史）引用的素材缓存 ID：表单移除或替换素材时不删除 */
+  const [pinnedAssetIds, setPinnedAssetIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -56,51 +114,56 @@ export function App() {
   const [publishTime, setPublishTime] = useState("");
   const [extra, setExtra] = useState<Record<string, Record<string, unknown>>>({});
   const [mode, setMode] = useState<TaskMode>("fill");
+  const [sequential, setSequential] = useState(true);
   const [stateHydrated, setStateHydrated] = useState(false);
   const [showAiModal, setShowAiModal] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [currentTask, setCurrentTask] = useState<TaskRecord | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [retryingPlatform, setRetryingPlatform] = useState<PlatformId | null>(null);
+  const historyRecords = usePublishHistory();
+  const historyDialogId = useId();
 
-  const applyPrefillToDashboard = useCallback(async (prefill: DashboardPrefillState) => {
-    if (prefill.selectedPlatforms.length > 0) {
-      setSelectedPlatforms(prefill.selectedPlatforms);
-    }
-    setMode(prefill.mode);
-    const d = prefill.data || {};
-    if (typeof d.title === "string") setTitle(d.title);
-    if (typeof d.description === "string") setDescription(d.description);
-    if (Array.isArray(d.tags)) setTags(d.tags);
-    if (typeof d.publishTime === "string") setPublishTime(d.publishTime);
-    if (d.extra && typeof d.extra === "object") setExtra(d.extra);
-
-    if (Array.isArray(prefill.assets) && prefill.assets.length > 0) {
-      const nextAssetIds: { video?: string; cover?: string; horizontalCover?: string } = {};
-      for (const ref of prefill.assets) {
-        nextAssetIds[ref.role] = ref.assetId;
-        const stored = await loadAssetBlob(ref.assetId).catch(() => null);
-        if (!stored) continue;
-        const file = new File([stored.blob], stored.name || ref.name, {
-          type: stored.type || ref.type || "application/octet-stream",
-        });
-        const previewUrl = URL.createObjectURL(file);
-        setMedia((prev) => {
-          if (ref.role === "video") {
-            if (prev.videoPreviewUrl) URL.revokeObjectURL(prev.videoPreviewUrl);
-            return { ...prev, videoFile: file, videoPreviewUrl: previewUrl };
-          }
-          if (ref.role === "cover") {
-            if (prev.coverPreviewUrl) URL.revokeObjectURL(prev.coverPreviewUrl);
-            return { ...prev, coverFile: file, coverPreviewUrl: previewUrl };
-          }
-          if (prev.horizontalCoverPreviewUrl) URL.revokeObjectURL(prev.horizontalCoverPreviewUrl);
-          return { ...prev, horizontalCoverFile: file, horizontalCoverPreviewUrl: previewUrl };
-        });
-      }
-      setAssetIds((prev) => ({ ...prev, ...nextAssetIds }));
-    }
+  /** 替换或清空某个素材槽位的文件与预览地址 */
+  const updateMedia = useCallback((role: AssetRole, file: File | null, previewUrl = "") => {
+    const slot = MEDIA_SLOT[role];
+    setMedia((prev) => {
+      if (prev[slot.previewUrl]) URL.revokeObjectURL(prev[slot.previewUrl]);
+      return { ...prev, [slot.file]: file, [slot.previewUrl]: previewUrl };
+    });
   }, []);
+
+  const applyPrefillToDashboard = useCallback(
+    async (prefill: DashboardPrefillState) => {
+      if (prefill.selectedPlatforms.length > 0) {
+        setSelectedPlatforms(prefill.selectedPlatforms);
+      }
+      setMode(prefill.mode);
+      if (typeof prefill.sequential === "boolean") setSequential(prefill.sequential);
+      const d = prefill.data || {};
+      if (typeof d.title === "string") setTitle(d.title);
+      if (typeof d.description === "string") setDescription(d.description);
+      if (Array.isArray(d.tags)) setTags(d.tags);
+      if (typeof d.publishTime === "string") setPublishTime(d.publishTime);
+      if (d.extra && typeof d.extra === "object") setExtra(d.extra);
+
+      if (Array.isArray(prefill.assets) && prefill.assets.length > 0) {
+        const nextAssets: SelectedAssetMap = {};
+        for (const ref of prefill.assets) {
+          nextAssets[ref.role] = { assetId: ref.assetId, ...(ref.path ? { path: ref.path } : {}) };
+          const stored = await loadAssetBlob(ref.assetId).catch(() => null);
+          if (!stored) continue;
+          const file = fileFromStoredAsset(stored, ref);
+          updateMedia(ref.role, file, URL.createObjectURL(file));
+        }
+        setAssetMeta((prev) => ({ ...prev, ...nextAssets }));
+        // CLI 任务的素材缓存会被其发布历史引用，表单替换素材时不能删除
+        const assetIds = Object.values(nextAssets).map((meta) => meta.assetId);
+        setPinnedAssetIds((prev) => new Set([...prev, ...assetIds]));
+      }
+    },
+    [updateMedia],
+  );
 
   const refreshAllPlatforms = useCallback(async () => {
     setIsRefreshingAll(true);
@@ -151,6 +214,7 @@ export function App() {
             setSelectedPlatforms(saved.selectedPlatforms);
           }
           setMode(saved.mode);
+          setSequential(saved.sequential);
         }
         if (active) setStateHydrated(true);
       },
@@ -197,8 +261,8 @@ export function App() {
 
   useEffect(() => {
     if (!stateHydrated) return;
-    void writeDashboardState({ selectedPlatforms, mode });
-  }, [selectedPlatforms, mode, stateHydrated]);
+    void writeDashboardState({ selectedPlatforms, mode, sequential });
+  }, [selectedPlatforms, mode, sequential, stateHydrated]);
 
   const loggedInCount = useMemo(
     () => PLATFORMS.filter((p) => authMap[p.id]?.state === "logged_in").length,
@@ -224,47 +288,23 @@ export function App() {
     void chrome.runtime.sendMessage({ type: "OPEN_LOGIN_TAB", platformId });
   };
 
-  const handleVideoChange = async (file: File | null) => {
-    if (media.videoPreviewUrl) URL.revokeObjectURL(media.videoPreviewUrl);
-    if (assetIds.video) await deleteAssetFile(assetIds.video).catch(() => {});
-
-    if (!file) {
-      setMedia((prev) => ({ ...prev, videoFile: null, videoPreviewUrl: "" }));
-      setAssetIds((prev) => ({ ...prev, video: undefined }));
-      return;
+  const handleAssetChange = async (role: AssetRole, file: File | null) => {
+    const previous = assetMeta[role];
+    if (previous && !pinnedAssetIds.has(previous.assetId)) {
+      await deleteAssetFile(previous.assetId).catch(() => {});
     }
 
-    const id = `video-${crypto.randomUUID()}`;
-    await saveAssetFile(id, file);
-    setAssetIds((prev) => ({ ...prev, video: id }));
-    setMedia((prev) => ({
-      ...prev,
-      videoFile: file,
-      videoPreviewUrl: URL.createObjectURL(file),
-    }));
-    setValidationError(null);
-  };
-
-  const handleCoverChange = async (role: "cover" | "horizontalCover", file: File | null) => {
-    const urlKey = role === "cover" ? "coverPreviewUrl" : "horizontalCoverPreviewUrl";
-    const fileKey = role === "cover" ? "coverFile" : "horizontalCoverFile";
-    if (media[urlKey]) URL.revokeObjectURL(media[urlKey]);
-    if (assetIds[role]) await deleteAssetFile(assetIds[role]!).catch(() => {});
-
     if (!file) {
-      setMedia((prev) => ({ ...prev, [fileKey]: null, [urlKey]: "" }));
-      setAssetIds((prev) => ({ ...prev, [role]: undefined }));
+      updateMedia(role, null);
+      setAssetMeta((prev) => omitAsset(prev, role));
       return;
     }
 
     const id = `${role}-${crypto.randomUUID()}`;
     await saveAssetFile(id, file);
-    setAssetIds((prev) => ({ ...prev, [role]: id }));
-    setMedia((prev) => ({
-      ...prev,
-      [fileKey]: file,
-      [urlKey]: URL.createObjectURL(file),
-    }));
+    setAssetMeta((prev) => ({ ...prev, [role]: { assetId: id } }));
+    updateMedia(role, file, URL.createObjectURL(file));
+    if (role === "video") setValidationError(null);
   };
 
   const handleExtraChange = (platformId: PlatformId, key: string, value: unknown) => {
@@ -281,34 +321,7 @@ export function App() {
     e.preventDefault();
     setValidationError(null);
 
-    const assets: DashboardAssetRef[] = [];
-    if (media.videoFile && assetIds.video) {
-      assets.push({
-        role: "video",
-        assetId: assetIds.video,
-        name: media.videoFile.name,
-        type: media.videoFile.type || "video/mp4",
-        size: media.videoFile.size,
-      });
-    }
-    if (media.coverFile && assetIds.cover) {
-      assets.push({
-        role: "cover",
-        assetId: assetIds.cover,
-        name: media.coverFile.name,
-        type: media.coverFile.type || "image/jpeg",
-        size: media.coverFile.size,
-      });
-    }
-    if (media.horizontalCoverFile && assetIds.horizontalCover) {
-      assets.push({
-        role: "horizontalCover",
-        assetId: assetIds.horizontalCover,
-        name: media.horizontalCoverFile.name,
-        type: media.horizontalCoverFile.type || "image/jpeg",
-        size: media.horizontalCoverFile.size,
-      });
-    }
+    const assets = collectAssetRefs(media, assetMeta);
 
     const requestId = `ph-${crypto.randomUUID().slice(0, 12)}`;
     try {
@@ -320,10 +333,17 @@ export function App() {
         assets,
       });
 
+      // 校验通过后才标记：本次提交的素材会被发布历史引用，之后在表单中替换它们时不再删除缓存
+      const assetIds = assets.map((ref) => ref.assetId);
+      if (assetIds.length > 0) {
+        setPinnedAssetIds((prev) => new Set([...prev, ...assetIds]));
+      }
+
       setIsRunning(true);
       const payload: ExecuteFromDashboardPayload = {
         requestId,
         mode: normalized.mode,
+        sequential,
         platforms: normalized.platforms,
         data: normalized.data,
         assets,
@@ -338,6 +358,57 @@ export function App() {
       setValidationError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsRunning(false);
+    }
+  };
+
+  /** 从发布历史重新打开：恢复文字内容、平台、模式与素材，编辑后可再次发布 */
+  const handleReopenHistory = async (record: PublishHistoryRecord) => {
+    setValidationError(null);
+
+    // 只恢复当前已登录（或仍在检测）的平台，保持「已勾选 ⊆ 已登录」
+    setSelectedPlatforms(
+      record.platforms.filter(
+        (pid) => authMap[pid]?.state === "logged_in" || authMap[pid]?.state === "checking",
+      ),
+    );
+    setMode(record.mode);
+    setSequential(record.sequential);
+    setTitle(record.data.title);
+    setDescription(record.data.description);
+    setTags(record.data.tags);
+    setPublishTime(record.data.publishTime);
+    setExtra(record.data.extra);
+
+    // 清空当前素材：被发布历史引用的缓存保留，其余（从未提交过的手动选择）照常清理
+    for (const role of ASSET_ROLES) {
+      const current = assetMeta[role];
+      if (current && !pinnedAssetIds.has(current.assetId)) {
+        await deleteAssetFile(current.assetId).catch(() => {});
+      }
+      updateMedia(role, null);
+    }
+
+    const nextAssets: SelectedAssetMap = {};
+    const missing: string[] = [];
+    for (const ref of record.assets) {
+      nextAssets[ref.role] = { assetId: ref.assetId, ...(ref.path ? { path: ref.path } : {}) };
+      const stored = await loadAssetBlob(ref.assetId).catch(() => null);
+      if (!stored) {
+        missing.push(ref.path || ref.name);
+        continue;
+      }
+      const file = fileFromStoredAsset(stored, ref);
+      updateMedia(ref.role, file, URL.createObjectURL(file));
+    }
+    setAssetMeta(nextAssets);
+    // 重新打开的素材仍被该条历史记录引用：之后在表单中移除或替换时不删除缓存
+    const reopenedIds = record.assets.map((ref) => ref.assetId);
+    if (reopenedIds.length > 0) {
+      setPinnedAssetIds((prev) => new Set([...prev, ...reopenedIds]));
+    }
+
+    if (missing.length > 0) {
+      setValidationError(`历史记录的素材缓存已失效，请重新选择文件：${missing.join("、")}`);
     }
   };
 
@@ -358,34 +429,6 @@ export function App() {
     setValidationError(null);
     setRetryingPlatform(platformId);
     setIsRunning(true);
-    const fallbackAssets: DashboardAssetRef[] = [];
-    if (media.videoFile && assetIds.video) {
-      fallbackAssets.push({
-        role: "video",
-        assetId: assetIds.video,
-        name: media.videoFile.name,
-        type: media.videoFile.type || "video/mp4",
-        size: media.videoFile.size,
-      });
-    }
-    if (media.coverFile && assetIds.cover) {
-      fallbackAssets.push({
-        role: "cover",
-        assetId: assetIds.cover,
-        name: media.coverFile.name,
-        type: media.coverFile.type || "image/jpeg",
-        size: media.coverFile.size,
-      });
-    }
-    if (media.horizontalCoverFile && assetIds.horizontalCover) {
-      fallbackAssets.push({
-        role: "horizontalCover",
-        assetId: assetIds.horizontalCover,
-        name: media.horizontalCoverFile.name,
-        type: media.horizontalCoverFile.type || "image/jpeg",
-        size: media.horizontalCoverFile.size,
-      });
-    }
     try {
       const res = await chrome.runtime.sendMessage({
         type: "RETRY_PLATFORM_TASK",
@@ -394,7 +437,7 @@ export function App() {
         fallback: {
           mode,
           data: { title, description, tags, publishTime, extra },
-          assets: fallbackAssets,
+          assets: collectAssetRefs(media, assetMeta),
         },
       });
       if (res?.ok && res.task) {
@@ -421,9 +464,16 @@ export function App() {
         onRefreshAll={() => void refreshAllPlatforms()}
         onReconnectBridge={() => void handleReconnectBridge()}
         onOpenAiAgent={() => setShowAiModal(true)}
+        historyDialogId={historyDialogId}
       />
 
       <AiAgentModal open={showAiModal} onClose={() => setShowAiModal(false)} />
+
+      <PublishHistoryModal
+        id={historyDialogId}
+        records={historyRecords}
+        onReopen={(record) => void handleReopenHistory(record)}
+      />
 
       <main className="mx-auto max-w-7xl px-6 pt-6">
         <form onSubmit={(e) => void handleSubmit(e)} noValidate className="space-y-6">
@@ -445,8 +495,8 @@ export function App() {
             tags={tags}
             publishTime={publishTime}
             selectedPlatforms={selectedPlatforms}
-            onVideoChange={(f) => void handleVideoChange(f)}
-            onCoverChange={(role, f) => void handleCoverChange(role, f)}
+            onVideoChange={(f) => void handleAssetChange("video", f)}
+            onCoverChange={(role, f) => void handleAssetChange(role, f)}
             onTitleChange={setTitle}
             onDescriptionChange={setDescription}
             onTagsChange={setTags}
@@ -462,6 +512,8 @@ export function App() {
           <TaskExecutionBar
             mode={mode}
             onModeChange={setMode}
+            sequential={sequential}
+            onSequentialChange={setSequential}
             selectedCount={selectedPlatforms.length}
             validationError={validationError}
             isRunning={isRunning}

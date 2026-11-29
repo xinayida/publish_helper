@@ -130,6 +130,8 @@ export async function startAssetServer(
     type: asset.type,
     size: asset.size,
     sha256: asset.sha256,
+    // 本地路径随素材透传给扩展，供发布历史仅记录路径而不复制文件
+    path: asset.path,
     blobUrl: `${baseUrl}${routeFor(token, index, asset.name)}`,
   }));
 

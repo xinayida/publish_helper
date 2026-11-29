@@ -1,11 +1,16 @@
+import { useId } from "react";
 import { Send, FileCheck2, Loader2, ExternalLink, StopCircle, RotateCcw } from "lucide-react";
 import { getPlatformById } from "@shared/platforms";
-import type { PlatformId, PlatformResultStatus, TaskMode } from "@shared/types";
+import type { PlatformId, TaskMode } from "@shared/types";
 import type { TaskRecord } from "@/types";
+import { PLATFORM_STATUS_BADGE } from "../status-labels";
 
 interface TaskExecutionBarProps {
   mode: TaskMode;
   onModeChange: (mode: TaskMode) => void;
+  /** 顺序执行：逐个平台依次执行，任一平台失败即终止后续发布 */
+  sequential: boolean;
+  onSequentialChange: (sequential: boolean) => void;
   selectedCount: number;
   validationError: string | null;
   isRunning: boolean;
@@ -16,22 +21,11 @@ interface TaskExecutionBarProps {
   onRetryPlatform: (requestId: string, platformId: PlatformId) => void;
 }
 
-const STATUS_BADGE: Record<PlatformResultStatus, { text: string; cls: string }> = {
-  pending: { text: "等待中", cls: "bg-slate-100 text-slate-600" },
-  opening: { text: "打开页面", cls: "bg-sky-100 text-sky-700" },
-  uploading: { text: "上传视频", cls: "bg-indigo-100 text-indigo-700" },
-  filling: { text: "填写信息", cls: "bg-indigo-100 text-indigo-700" },
-  filled: { text: "已填入待确认", cls: "bg-emerald-100 text-emerald-700" },
-  publishing: { text: "提交发布中", cls: "bg-amber-100 text-amber-700" },
-  published: { text: "已发布", cls: "bg-emerald-100 text-emerald-700" },
-  needs_check: { text: "请手动核对", cls: "bg-amber-100 text-amber-800" },
-  failed: { text: "失败", cls: "bg-rose-100 text-rose-700" },
-  cancelled: { text: "已取消", cls: "bg-slate-100 text-slate-500" },
-};
-
 export function TaskExecutionBar({
   mode,
   onModeChange,
+  sequential,
+  onSequentialChange,
   selectedCount,
   validationError,
   isRunning,
@@ -41,36 +35,59 @@ export function TaskExecutionBar({
   onFocusTab,
   onRetryPlatform,
 }: TaskExecutionBarProps) {
+  const sequentialId = useId();
+  const sequentialHintId = useId();
+
   return (
     <section aria-labelledby="execution-heading" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <fieldset className="flex flex-wrap items-center gap-3">
-          <legend id="execution-heading" className="sr-only">
-            发布执行模式
-          </legend>
-          <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50/70">
-            <input
-              type="radio"
-              name="task-mode"
-              value="fill"
-              checked={mode === "fill"}
-              onChange={() => onModeChange("fill")}
-              className="accent-indigo-600"
-            />
-            <span>仅上传并填入（推荐，停在发布页人工确认）</span>
-          </label>
-          <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 has-[:checked]:border-rose-600 has-[:checked]:bg-rose-50/60">
-            <input
-              type="radio"
-              name="task-mode"
-              value="publish"
-              checked={mode === "publish"}
-              onChange={() => onModeChange("publish")}
-              className="accent-rose-600"
-            />
-            <span>自动提交发布（填入后尝试触发发布）</span>
-          </label>
-        </fieldset>
+        <div className="min-w-0 space-y-2">
+          <fieldset className="flex flex-wrap items-center gap-3">
+            <legend id="execution-heading" className="sr-only">
+              发布执行模式
+            </legend>
+            <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50/70">
+              <input
+                type="radio"
+                name="task-mode"
+                value="fill"
+                checked={mode === "fill"}
+                onChange={() => onModeChange("fill")}
+                className="accent-indigo-600"
+              />
+              <span>仅上传并填入（推荐，停在发布页人工确认）</span>
+            </label>
+            <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 has-[:checked]:border-rose-600 has-[:checked]:bg-rose-50/60">
+              <input
+                type="radio"
+                name="task-mode"
+                value="publish"
+                checked={mode === "publish"}
+                onChange={() => onModeChange("publish")}
+                className="accent-rose-600"
+              />
+              <span>自动提交发布（填入后尝试触发发布）</span>
+            </label>
+            <label
+              htmlFor={sequentialId}
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm font-medium text-slate-800 has-[:checked]:border-indigo-600 has-[:checked]:bg-indigo-50/70 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60"
+            >
+              <input
+                id={sequentialId}
+                type="checkbox"
+                checked={sequential}
+                onChange={(e) => onSequentialChange(e.target.checked)}
+                disabled={isRunning}
+                aria-describedby={sequentialHintId}
+                className="accent-indigo-600"
+              />
+              <span>顺序执行</span>
+            </label>
+          </fieldset>
+          <p id={sequentialHintId} className="text-xs text-slate-500">
+            按勾选顺序逐个平台依次执行，任一平台发布失败即终止后续发布；取消勾选则所有平台同时执行。
+          </p>
+        </div>
 
         <div className="flex items-center gap-3">
           {isRunning && currentTask && (
@@ -133,7 +150,7 @@ export function TaskExecutionBar({
               const prog = currentTask.results[pid];
               const platform = getPlatformById(pid);
               if (!prog || !platform) return null;
-              const badge = STATUS_BADGE[prog.status] || STATUS_BADGE.pending;
+              const badge = PLATFORM_STATUS_BADGE[prog.status] || PLATFORM_STATUS_BADGE.pending;
               const canRetry = prog.status === "failed" || prog.status === "cancelled";
               const isRetryingThis = retryingPlatform === pid;
               return (

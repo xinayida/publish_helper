@@ -19,6 +19,8 @@ test("asset server serves full file and byte ranges with token", async () => {
   ]);
 
   try {
+    // 本地路径随素材透传给扩展，供发布历史仅记录路径
+    assert.equal(server.transportAssets[0].path, filePath);
     const url = server.transportAssets[0].blobUrl;
     const fullRes = await fetch(url);
     assert.equal(fullRes.status, 200);

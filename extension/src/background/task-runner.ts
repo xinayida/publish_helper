@@ -1,6 +1,16 @@
 import { getPlatformById } from "@shared/platforms";
-import type { AssetRole, PlatformId, PlatformResultStatus, TaskMode, TaskStatus } from "@shared/types";
+import { runPlatformSchedule } from "@shared/task-schedule";
+import type {
+  AssetRole,
+  PlatformId,
+  PlatformResultStatus,
+  TaskContentData,
+  TaskMode,
+  TaskStatus,
+} from "@shared/types";
+import type { PublishHistoryRecord } from "@shared/types";
 import { loadAssetBlob, saveAssetBlob } from "@/shared/asset-db";
+import { upsertPublishHistoryRecord } from "@/shared/publish-history-store";
 import type {
   DashboardAssetRef,
   ExecuteFromDashboardPayload,
@@ -22,8 +32,11 @@ interface ResolvedAsset {
 
 interface TaskExecutionContext {
   mode: TaskMode;
-  data: ExecuteFromDashboardPayload["data"];
+  data: TaskContentData;
   assets: ResolvedAsset[];
+  /** 任务来源与素材引用：任务结束后据此写入发布历史 */
+  source: PublishHistoryRecord["source"];
+  assetRefs: DashboardAssetRef[];
 }
 
 const tasks = new Map<string, TaskRecord>();
@@ -83,7 +96,9 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-async function resolveDashboardAssets(payload: ExecuteFromDashboardPayload): Promise<ResolvedAsset[]> {
+async function resolveDashboardAssets(
+  payload: Pick<ExecuteFromDashboardPayload, "assets">,
+): Promise<ResolvedAsset[]> {
   const out: ResolvedAsset[] = [];
   for (const ref of payload.assets) {
     const stored = await loadAssetBlob(ref.assetId);
@@ -103,7 +118,14 @@ async function resolveDashboardAssets(payload: ExecuteFromDashboardPayload): Pro
 
 async function resolveCliAssets(
   requestId: string,
-  assets: Array<{ role?: AssetRole; name?: string; type?: string; size?: number; blobUrl?: string }>,
+  assets: Array<{
+    role?: AssetRole;
+    name?: string;
+    type?: string;
+    size?: number;
+    blobUrl?: string;
+    path?: string;
+  }>,
 ): Promise<{ resolved: ResolvedAsset[]; assetRefs: DashboardAssetRef[] }> {
   const out: ResolvedAsset[] = [];
   const assetRefs: DashboardAssetRef[] = [];
@@ -122,7 +144,14 @@ async function resolveCliAssets(
     const type = asset.type || blob.type || "video/mp4";
     const assetId = `${requestId}:${role}:${i}`;
     await saveAssetBlob(assetId, { name, type, size: blob.size, blob }).catch(() => {});
-    assetRefs.push({ role, assetId, name, type, size: blob.size });
+    assetRefs.push({
+      role,
+      assetId,
+      name,
+      type,
+      size: blob.size,
+      ...(asset.path ? { path: asset.path } : {}),
+    });
     out.push({
       role,
       name,
@@ -389,21 +418,27 @@ function finalizeTaskStatus(task: TaskRecord): TaskStatus {
 
 export async function runDashboardTask(payload: ExecuteFromDashboardPayload): Promise<TaskRecord> {
   const resolvedAssets = await resolveDashboardAssets(payload);
-  return await executeResolvedTask(
-    payload.requestId,
-    payload.mode,
-    payload.platforms,
-    payload.data,
-    resolvedAssets,
-  );
+  return await executeResolvedTask(payload, resolvedAssets, {
+    source: "dashboard",
+    assetRefs: payload.assets,
+  });
 }
 
 export async function runCliTask(payload: {
   requestId: string;
   mode: TaskMode;
+  /** 未指定时按顺序执行（工作台开关已在 native-bridge 中解析） */
+  sequential?: boolean;
   platforms: PlatformId[];
-  data: ExecuteFromDashboardPayload["data"];
-  assets: Array<{ role?: AssetRole; name?: string; type?: string; size?: number; blobUrl?: string }>;
+  data: TaskContentData;
+  assets: Array<{
+    role?: AssetRole;
+    name?: string;
+    type?: string;
+    size?: number;
+    blobUrl?: string;
+    path?: string;
+  }>;
   onAssetsCached?: (assetRefs: DashboardAssetRef[]) => void | Promise<void>;
 }): Promise<TaskRecord> {
   const { resolved, assetRefs } = await resolveCliAssets(payload.requestId, payload.assets || []);
@@ -411,11 +446,15 @@ export async function runCliTask(payload: {
     await payload.onAssetsCached(assetRefs);
   }
   return await executeResolvedTask(
-    payload.requestId,
-    payload.mode,
-    payload.platforms,
-    payload.data,
+    {
+      requestId: payload.requestId,
+      mode: payload.mode,
+      sequential: payload.sequential ?? true,
+      platforms: payload.platforms,
+      data: payload.data,
+    },
     resolved,
+    { source: "cli", assetRefs },
   );
 }
 
@@ -424,7 +463,7 @@ export async function retryPlatformInTask(
   platformId: PlatformId,
   fallback?: {
     mode?: TaskMode;
-    data?: ExecuteFromDashboardPayload["data"];
+    data?: TaskContentData;
     assets?: DashboardAssetRef[];
   },
 ): Promise<TaskRecord> {
@@ -433,7 +472,7 @@ export async function retryPlatformInTask(
   const preferredTabId = existingTask?.results[platformId]?.tabId;
 
   const effectiveMode = fallback?.mode || existingTask?.mode || ctx?.mode || "fill";
-  const effectiveData: ExecuteFromDashboardPayload["data"] = fallback?.data ||
+  const effectiveData: TaskContentData = fallback?.data ||
     ctx?.data || {
       title: "",
       description: "",
@@ -442,14 +481,10 @@ export async function retryPlatformInTask(
       extra: {},
     };
   let effectiveAssets = ctx?.assets;
+  let effectiveAssetRefs = ctx?.assetRefs;
   if (!effectiveAssets && fallback?.assets?.length) {
-    effectiveAssets = await resolveDashboardAssets({
-      requestId,
-      mode: effectiveMode,
-      platforms: [platformId],
-      data: effectiveData,
-      assets: fallback.assets,
-    });
+    effectiveAssets = await resolveDashboardAssets({ assets: fallback.assets });
+    effectiveAssetRefs = fallback.assets;
   }
   if (!effectiveAssets || effectiveAssets.length === 0) {
     throw new Error("找不到原任务的视频素材缓存，请重新选择视频后再试");
@@ -460,6 +495,7 @@ export async function retryPlatformInTask(
   const task: TaskRecord = existingTask || {
     requestId,
     mode: effectiveMode,
+    sequential: true,
     status: "running",
     platforms: [platformId],
     createdAt: now,
@@ -480,8 +516,15 @@ export async function retryPlatformInTask(
     ...(preferredTabId !== undefined ? { tabId: preferredTabId } : {}),
     updatedAt: now,
   };
+  const context: TaskExecutionContext = {
+    mode: effectiveMode,
+    data: effectiveData,
+    assets: effectiveAssets,
+    source: ctx?.source ?? "dashboard",
+    assetRefs: effectiveAssetRefs ?? [],
+  };
   tasks.set(requestId, task);
-  taskContexts.set(requestId, { mode: effectiveMode, data: effectiveData, assets: effectiveAssets });
+  taskContexts.set(requestId, context);
   emitTask(task);
 
   await runPlatformStep(task, platformId, effectiveData, effectiveAssets, true, {
@@ -492,16 +535,60 @@ export async function retryPlatformInTask(
   task.status = finalizeTaskStatus(task);
   task.updatedAt = Date.now();
   emitTask(task);
+  await recordTaskHistory(task, context);
   return task;
 }
 
+/** 任务结束后写入发布历史：只保存文字内容、素材路径与各平台结果；写入失败不影响任务本身 */
+async function recordTaskHistory(task: TaskRecord, ctx: TaskExecutionContext): Promise<void> {
+  const results: PublishHistoryRecord["results"] = {};
+  for (const [pid, progress] of Object.entries(task.results)) {
+    results[pid as PlatformId] = {
+      status: progress.status,
+      ...(progress.message ? { message: progress.message } : {}),
+      ...(progress.publicUrl ? { publicUrl: progress.publicUrl } : {}),
+    };
+  }
+  const assets = ctx.assetRefs.map((ref) => ({
+    role: ref.role,
+    assetId: ref.assetId,
+    name: ref.name,
+    type: ref.type,
+    size: ref.size,
+    ...(ref.path ? { path: ref.path } : {}),
+  }));
+
+  try {
+    await upsertPublishHistoryRecord({
+      requestId: task.requestId,
+      source: ctx.source,
+      mode: task.mode,
+      sequential: task.sequential,
+      platforms: task.platforms,
+      data: ctx.data,
+      assets,
+      status: task.status,
+      results,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+    });
+  } catch {
+    // 历史写入失败不影响任务结果
+  }
+}
+
 async function executeResolvedTask(
-  requestId: string,
-  mode: TaskMode,
-  platforms: PlatformId[],
-  data: ExecuteFromDashboardPayload["data"],
+  input: {
+    requestId: string;
+    mode: TaskMode;
+    sequential: boolean;
+    platforms: PlatformId[];
+    data: TaskContentData;
+  },
   assets: ResolvedAsset[],
+  context: Pick<TaskExecutionContext, "source" | "assetRefs">,
 ): Promise<TaskRecord> {
+  const { requestId, mode, sequential, platforms, data } = input;
   const now = Date.now();
   const results: Record<string, PlatformTaskProgress> = {};
   for (const pid of platforms) {
@@ -516,6 +603,7 @@ async function executeResolvedTask(
   const task: TaskRecord = {
     requestId,
     mode,
+    sequential,
     status: "running",
     platforms,
     createdAt: now,
@@ -523,15 +611,35 @@ async function executeResolvedTask(
     results,
   };
   tasks.set(requestId, task);
-  taskContexts.set(requestId, { mode, data, assets });
+  taskContexts.set(requestId, { mode, data, assets, ...context });
   emitTask(task);
 
-  await Promise.all(
-    platforms.map((pid, idx) => runPlatformStep(task, pid, data, assets, idx === 0)),
+  // 两种模式都只把首个平台的标签页置前，其余在后台打开（与并行执行时的既有行为一致）
+  await runPlatformSchedule(
+    platforms,
+    (pid, idx) => runPlatformStep(task, pid, data, assets, idx === 0),
+    {
+      sequential,
+      results: task.results,
+      onAborted: (failedPlatformId, skippedPlatformIds) => {
+        const failedName = getPlatformById(failedPlatformId)?.name || failedPlatformId;
+        const abortedAt = Date.now();
+        for (const pid of skippedPlatformIds) {
+          task.results[pid] = {
+            platformId: pid,
+            status: "cancelled",
+            message: `${failedName} 发布失败，已终止后续发布`,
+            updatedAt: abortedAt,
+          };
+        }
+        task.updatedAt = abortedAt;
+      },
+    },
   );
 
   task.status = finalizeTaskStatus(task);
   task.updatedAt = Date.now();
   emitTask(task);
+  await recordTaskHistory(task, { mode, data, assets, ...context });
   return task;
 }

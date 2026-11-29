@@ -16,6 +16,8 @@ export function validateShipinhaoTitle(title: string): string | null;
 export interface NormalizedShortVideoTask {
   requestId?: string;
   mode: TaskMode;
+  /** 是否顺序执行；未显式传入时由扩展沿用工作台「顺序执行」开关 */
+  sequential?: boolean;
   platforms: PlatformId[];
   data: {
     title: string;

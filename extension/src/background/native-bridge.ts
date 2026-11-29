@@ -83,17 +83,21 @@ async function handleNativeRequest(req: {
       case "fill":
       case "publish": {
         const payload = req.payload as Parameters<typeof runCliTask>[0];
+        const dashboardState = await readDashboardState();
         let platforms = payload.platforms;
         if (!Array.isArray(platforms) || platforms.length === 0) {
-          const dashboardState = await readDashboardState();
           platforms = dashboardState.selectedPlatforms;
         }
         const taskMode = req.action === "publish" ? "publish" : "fill";
+        // 任务未显式指定时沿用工作台「顺序执行」开关
+        const sequential =
+          typeof payload.sequential === "boolean" ? payload.sequential : dashboardState.sequential;
         const data = payload.data || {};
-        await writeDashboardState({ selectedPlatforms: platforms, mode: taskMode });
+        await writeDashboardState({ selectedPlatforms: platforms, mode: taskMode, sequential });
         const initialPrefill = await writeDashboardPrefill({
           selectedPlatforms: platforms,
           mode: taskMode,
+          sequential,
           data,
         });
         broadcastToDashboard({ type: "DASHBOARD_PREFILL_UPDATED", payload: initialPrefill });
@@ -105,10 +109,12 @@ async function handleNativeRequest(req: {
           ...payload,
           platforms,
           mode: taskMode,
+          sequential,
           onAssetsCached: async (assetRefs) => {
             const updatedPrefill = await writeDashboardPrefill({
               selectedPlatforms: platforms,
               mode: taskMode,
+              sequential,
               data,
               assets: assetRefs,
             });
