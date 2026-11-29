@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergePublishHistoryRecord, normalizePublishHistory } from "../src/shared/publish-history.js";
+import { mergePublishHistoryRecord, normalizePublishHistory, taskFromPublishHistory } from "../src/shared/publish-history.js";
 
 function createRecord(overrides = {}) {
   return {
@@ -101,4 +101,37 @@ test("mergePublishHistoryRecord updates a republished record in place and keeps 
   assert.equal(merged[1].status, "completed");
   assert.equal(merged[1].createdAt, 1000);
   assert.equal(merged[1].updatedAt, 9500);
+});
+
+test("taskFromPublishHistory restores every platform result for retrying after the worker is recycled", () => {
+  const record = createRecord({
+    platforms: ["douyin", "bilibili", "kuaishou"],
+    status: "partial",
+    results: {
+      douyin: { status: "filled" },
+      bilibili: { status: "failed", message: "B站 未登录，请先登录后再试" },
+    },
+    createdAt: 1000,
+    updatedAt: 2500,
+  });
+  assert.deepEqual(taskFromPublishHistory(record), {
+    requestId: "ph-1",
+    mode: "publish",
+    sequential: true,
+    status: "partial",
+    platforms: ["douyin", "bilibili", "kuaishou"],
+    createdAt: 1000,
+    updatedAt: 2500,
+    results: {
+      douyin: { platformId: "douyin", status: "filled", updatedAt: 2500 },
+      bilibili: {
+        platformId: "bilibili",
+        status: "failed",
+        message: "B站 未登录，请先登录后再试",
+        updatedAt: 2500,
+      },
+      // 历史记录里没有该平台的结果时视为待执行
+      kuaishou: { platformId: "kuaishou", status: "pending", updatedAt: 2500 },
+    },
+  });
 });

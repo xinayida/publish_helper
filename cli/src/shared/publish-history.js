@@ -107,3 +107,32 @@ export function mergePublishHistoryRecord(records, record, { maxRecords = Number
   const merged = [record, ...records];
   return merged.length > maxRecords ? merged.slice(0, maxRecords) : merged;
 }
+
+/**
+ * 把历史记录还原成任务状态（不含标签页等运行期字段）。
+ * MV3 Service Worker 空闲后会被回收，内存中的任务随之丢失；此时重新发布据此恢复完整的平台列表与各平台结果，
+ * 使重试只更新对应平台，而不是用单平台任务覆盖整条记录。
+ */
+export function taskFromPublishHistory(record) {
+  const results = {};
+  for (const platformId of record.platforms) {
+    const result = record.results[platformId];
+    results[platformId] = {
+      platformId,
+      status: result?.status ?? "pending",
+      ...(typeof result?.message === "string" ? { message: result.message } : {}),
+      ...(typeof result?.publicUrl === "string" ? { publicUrl: result.publicUrl } : {}),
+      updatedAt: record.updatedAt,
+    };
+  }
+  return {
+    requestId: record.requestId,
+    mode: record.mode,
+    sequential: record.sequential,
+    status: record.status,
+    platforms: record.platforms,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    results,
+  };
+}

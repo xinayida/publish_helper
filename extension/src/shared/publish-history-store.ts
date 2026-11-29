@@ -19,6 +19,16 @@ export async function readPublishHistory(): Promise<PublishHistoryRecord[]> {
   }
 }
 
+/** 按 requestId 查找一条发布历史；不存在或存储不可用时返回 null */
+export async function findPublishHistoryRecord(requestId: string): Promise<PublishHistoryRecord | null> {
+  try {
+    const records = await loadPublishHistory();
+    return records.find((record) => record.requestId === requestId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // 写入串行化：任务完成与重新发布可能同时落库，避免读-改-写互相覆盖
 let writeChain: Promise<unknown> = Promise.resolve();
 

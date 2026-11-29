@@ -1,4 +1,5 @@
 import { getPlatformById } from "@shared/platforms";
+import { taskFromPublishHistory } from "@shared/publish-history";
 import { runPlatformSchedule } from "@shared/task-schedule";
 import type {
   AssetRole,
@@ -10,7 +11,10 @@ import type {
 } from "@shared/types";
 import type { PublishHistoryRecord } from "@shared/types";
 import { loadAssetBlob, saveAssetBlob } from "@/shared/asset-db";
-import { upsertPublishHistoryRecord } from "@/shared/publish-history-store";
+import {
+  findPublishHistoryRecord,
+  upsertPublishHistoryRecord,
+} from "@/shared/publish-history-store";
 import type {
   DashboardAssetRef,
   ExecuteFromDashboardPayload,
@@ -467,8 +471,23 @@ export async function retryPlatformInTask(
     assets?: DashboardAssetRef[];
   },
 ): Promise<TaskRecord> {
-  const existingTask = tasks.get(requestId);
-  const ctx = taskContexts.get(requestId);
+  let existingTask = tasks.get(requestId) ?? null;
+  let ctx = taskContexts.get(requestId) ?? null;
+  // MV3 Service Worker 空闲后会被回收，内存中的任务随之丢失：从发布历史恢复完整的平台列表与各平台结果，
+  // 使重新发布只更新对应平台，而不是用单平台任务覆盖整条历史记录
+  if (!existingTask) {
+    const record = await findPublishHistoryRecord(requestId);
+    if (record) {
+      existingTask = taskFromPublishHistory(record);
+      ctx = {
+        mode: record.mode,
+        data: record.data,
+        assets: [],
+        source: record.source,
+        assetRefs: record.assets,
+      };
+    }
+  }
   const preferredTabId = existingTask?.results[platformId]?.tabId;
 
   const effectiveMode = fallback?.mode || existingTask?.mode || ctx?.mode || "fill";
@@ -480,11 +499,15 @@ export async function retryPlatformInTask(
       publishTime: "",
       extra: {},
     };
-  let effectiveAssets = ctx?.assets;
+  // 素材优先级：本次运行已解析的素材 → 表单当前素材 → 历史记录中的素材引用
+  let effectiveAssets = ctx?.assets.length ? ctx.assets : undefined;
   let effectiveAssetRefs = ctx?.assetRefs;
   if (!effectiveAssets && fallback?.assets?.length) {
     effectiveAssets = await resolveDashboardAssets({ assets: fallback.assets });
     effectiveAssetRefs = fallback.assets;
+  }
+  if (!effectiveAssets && effectiveAssetRefs?.length) {
+    effectiveAssets = await resolveDashboardAssets({ assets: effectiveAssetRefs });
   }
   if (!effectiveAssets || effectiveAssets.length === 0) {
     throw new Error("找不到原任务的视频素材缓存，请重新选择视频后再试");
