@@ -529,6 +529,7 @@ export function App() {
             sequential={sequential}
             onSequentialChange={setSequential}
             selectedCount={selectedPlatforms.length}
+            selectedPlatforms={selectedPlatforms}
             validationError={validationError}
             isRunning={isRunning}
             retryingPlatform={retryingPlatform}

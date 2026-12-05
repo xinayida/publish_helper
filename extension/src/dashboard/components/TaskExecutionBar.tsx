@@ -12,6 +12,8 @@ interface TaskExecutionBarProps {
   sequential: boolean;
   onSequentialChange: (sequential: boolean) => void;
   selectedCount: number;
+  /** 当前勾选的平台：尚未开始（等待中）的平台被取消勾选后，不再出现在状态列表中 */
+  selectedPlatforms: PlatformId[];
   validationError: string | null;
   isRunning: boolean;
   retryingPlatform?: PlatformId | null;
@@ -27,6 +29,7 @@ export function TaskExecutionBar({
   sequential,
   onSequentialChange,
   selectedCount,
+  selectedPlatforms,
   validationError,
   isRunning,
   retryingPlatform,
@@ -150,9 +153,14 @@ export function TaskExecutionBar({
               const prog = currentTask.results[pid];
               const platform = getPlatformById(pid);
               if (!prog || !platform) return null;
+              const isRetryingThis = retryingPlatform === pid;
+              // 尚未开始（等待中）的平台跟随勾选状态：取消勾选即从状态列表隐藏，重新勾选即恢复；
+              // 已开始或已结束的平台不受勾选影响。重新发布中的平台视同已开始，避免点击「重新发布」后卡片先消失再出现。
+              if (prog.status === "pending" && !isRetryingThis && !selectedPlatforms.includes(pid)) {
+                return null;
+              }
               const badge = PLATFORM_STATUS_BADGE[prog.status] || PLATFORM_STATUS_BADGE.pending;
               const canRetry = prog.status === "failed" || prog.status === "cancelled";
-              const isRetryingThis = retryingPlatform === pid;
               return (
                 <div
                   key={pid}
