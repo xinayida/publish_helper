@@ -10,7 +10,8 @@ interface HeaderBarProps {
   totalPlatforms: number;
   onRefreshAll: () => void;
   onReconnectBridge: () => void;
-  onOpenAiAgent: () => void;
+  /** AI 分析弹窗的 id：按钮通过 commandfor 原生打开它 */
+  aiDialogId: string;
   /** 发布历史弹窗的 id：按钮通过 commandfor 原生打开它 */
   historyDialogId: string;
 }
@@ -23,7 +24,7 @@ export function HeaderBar({
   totalPlatforms,
   onRefreshAll,
   onReconnectBridge,
-  onOpenAiAgent,
+  aiDialogId,
   historyDialogId,
 }: HeaderBarProps) {
   return (
@@ -72,7 +73,8 @@ export function HeaderBar({
 
           <button
             type="button"
-            onClick={onOpenAiAgent}
+            {...invokerCommand("show-modal", aiDialogId)}
+            onClick={() => openDialogFallback(aiDialogId)}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-orange-200 bg-orange-50 px-3.5 py-2 text-sm font-medium text-orange-700 transition-colors hover:bg-orange-100"
           >
             <Bot className="h-4 w-4" aria-hidden="true" />

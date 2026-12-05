@@ -22,7 +22,8 @@ import { PlatformGrid } from "./components/PlatformGrid";
 import { VideoForm, type SelectedMediaState } from "./components/VideoForm";
 import { PlatformExtrasPanel } from "./components/PlatformExtrasPanel";
 import { TaskExecutionBar } from "./components/TaskExecutionBar";
-import { AiAgentModal } from "./components/AiAgentModal";
+import { AiAnalyzeModal } from "./components/AiAnalyzeModal";
+import type { AiGeneratedContent } from "./ai/ai-content";
 import { PublishHistoryModal } from "./components/PublishHistoryModal";
 import { usePublishHistory } from "./usePublishHistory";
 
@@ -116,13 +117,13 @@ export function App() {
   const [mode, setMode] = useState<TaskMode>("fill");
   const [sequential, setSequential] = useState(true);
   const [stateHydrated, setStateHydrated] = useState(false);
-  const [showAiModal, setShowAiModal] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [currentTask, setCurrentTask] = useState<TaskRecord | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [retryingPlatform, setRetryingPlatform] = useState<PlatformId | null>(null);
   const historyRecords = usePublishHistory();
   const historyDialogId = useId();
+  const aiDialogId = useId();
 
   /** 替换或清空某个素材槽位的文件与预览地址 */
   const updateMedia = useCallback((role: AssetRole, file: File | null, previewUrl = "") => {
@@ -412,6 +413,14 @@ export function App() {
     }
   };
 
+  /** AI 分析成功后，用生成的文案覆盖表单中的标题、简介与标签（封面与分平台参数不变） */
+  const handleApplyAiContent = (content: AiGeneratedContent) => {
+    setTitle(content.title);
+    setDescription(content.description);
+    setTags(content.tags);
+    setValidationError(null);
+  };
+
   const handleReconnectBridge = async () => {
     const res = await chrome.runtime.sendMessage({ type: "RECONNECT_BRIDGE" });
     if (res?.ok && res.state) setBridgeState(res.state);
@@ -463,11 +472,16 @@ export function App() {
         totalPlatforms={PLATFORMS.length}
         onRefreshAll={() => void refreshAllPlatforms()}
         onReconnectBridge={() => void handleReconnectBridge()}
-        onOpenAiAgent={() => setShowAiModal(true)}
+        aiDialogId={aiDialogId}
         historyDialogId={historyDialogId}
       />
 
-      <AiAgentModal open={showAiModal} onClose={() => setShowAiModal(false)} />
+      <AiAnalyzeModal
+        id={aiDialogId}
+        videoFile={media.videoFile}
+        selectedPlatforms={selectedPlatforms}
+        onApply={handleApplyAiContent}
+      />
 
       <PublishHistoryModal
         id={historyDialogId}

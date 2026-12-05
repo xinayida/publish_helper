@@ -38,6 +38,8 @@
     "https://*.bilibili.com/*",
     "https://*.tiktok.com/*",
     "https://*.youtube.com/*",
-    "https://accounts.google.com/*"
-  ]
+    "https://accounts.google.com/*",
+    "https://api.deepseek.com/*"
+  ],
+  "optional_host_permissions": ["http://*/*", "https://*/*"]
 }
